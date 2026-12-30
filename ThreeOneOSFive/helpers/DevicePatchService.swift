@@ -264,6 +264,7 @@ enum PatchDiagnostics {
 
         emit("ZeroM$ DIAGNOSTICO")
         emit("iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)) - \(AppInfo.machineName)")
+        emit("agora: \(Date().formatted(date: .numeric, time: .standard))")
         emit("Exploit: \(exploitStatus)")
         let sandbox = KernelExploit.hasSandboxAccess()
         emit("Sandbox escape: \(sandbox ? "ATIVO" : "INATIVO")")
@@ -374,7 +375,7 @@ enum PatchDiagnostics {
                 continue
             }
             let isCacheRes = name.hasPrefix("cache_res.")
-            let isIndexer = name.hasPrefix("assetindexer.")
+            let isIndexer = name.hasPrefix("assetindexer")
             if !isCacheRes && !isIndexer {
                 if let match = otherPrefixes.first(where: { name.hasPrefix($0) }) {
                     others[match, default: 0] += 1
