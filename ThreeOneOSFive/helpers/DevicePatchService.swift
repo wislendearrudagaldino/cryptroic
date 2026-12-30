@@ -200,67 +200,146 @@ enum DevicePatchService {
     }
 }
 
-/// Text report of what the app can actually see inside the game containers:
-/// directory layout, the content bundles the game is loading right now, and
-/// their digests. Used to tell a stale bundle name from a game re-download.
+/// Compact report of what the app can see inside the game containers: the
+/// content bundle directories, the bundles the game loads right now and their
+/// digests, plus the in-app log tail. Kept short so it can be pasted whole.
 enum PatchDiagnostics {
-    private static let bundlePrefixes = ["cache_res.", "shaders.", "optionalab_avatar_"]
+    private static let bundlePrefixes = ["cache_res.", "assetindexer.", "shaders.", "optionalab_avatar_"]
+    private static let maxHashedFileSize: Int64 = 12 * 1024 * 1024
+    private static let hashBudgetBytes: Int64 = 40 * 1024 * 1024
+    private static let maxListedPerDir = 30
+    private static let maxVisitedDirs = 900
 
-    static func report(exploitStatus: String) -> String {
+    final class CancelToken {
+        private let lock = NSLock()
+        private var cancelled = false
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            lock.unlock()
+        }
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+    }
+
+    private final class HashBudget {
+        private let lock = NSLock()
+        private var remaining: Int64
+        init(_ bytes: Int64) { remaining = bytes }
+        func take(_ size: Int64) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard size >= 0, size <= remaining else { return false }
+            remaining -= size
+            return true
+        }
+    }
+
+    private final class WalkState {
+        var visitedDirs = 0
+    }
+
+    static func report(
+        exploitStatus: String,
+        logTail: String,
+        cancel: CancelToken,
+        progress: @escaping (String) -> Void
+    ) -> String {
         var lines: [String] = []
-        lines.append("ZeroM$ DIAGNOSTICO")
-        lines.append("iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)) — \(AppInfo.machineName)")
-        lines.append("Exploit: \(exploitStatus)")
-        lines.append("Sandbox escape: \(KernelExploit.hasSandboxAccess() ? "ATIVO" : "INATIVO")")
+        let start = Date()
+        func elapsed() -> String { String(format: "%.1fs", Date().timeIntervalSince(start)) }
+        func emit(_ line: String) {
+            lines.append(line)
+            progress(lines.joined(separator: "\n"))
+        }
+        func stopped() -> Bool {
+            guard cancel.isCancelled else { return false }
+            emit("(cancelado em \(elapsed()))")
+            return true
+        }
+        defer { progress(lines.joined(separator: "\n")) }
+
+        emit("ZeroM$ DIAGNOSTICO")
+        emit("iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)) - \(AppInfo.machineName)")
+        emit("Exploit: \(exploitStatus)")
+        let sandbox = KernelExploit.hasSandboxAccess()
+        emit("Sandbox escape: \(sandbox ? "ATIVO" : "INATIVO")")
+        if !sandbox {
+            emit("(kexploit sem suporte neste iOS; instalacao segue pelo MCM)")
+        }
 
         for bundleID in ["com.dts.freefiremax", "com.dts.freefireth"] {
-            lines.append("")
-            lines.append("== \(bundleID) ==")
-            guard let rawPath = ContainerStore.resolveAppContainerPath(bundleID: bundleID),
-                  ContainerStore.isApplicationContainerPath(rawPath) else {
-                lines.append("container: NAO RESOLVIDO")
+            if stopped() { return lines.joined(separator: "\n") }
+            emit("")
+            emit("== \(bundleID) ==")
+            emit("resolvendo container... [\(elapsed())]")
+            let resolved = ContainerStore.resolveAppContainerPath(bundleID: bundleID)
+            if stopped() { return lines.joined(separator: "\n") }
+            guard let rawPath = resolved, ContainerStore.isApplicationContainerPath(rawPath) else {
+                emit("container: NAO RESOLVIDO [\(elapsed())]")
                 continue
             }
             let root = URL(fileURLWithPath: rawPath, isDirectory: true)
+            emit("container: \(root.path) [\(elapsed())]")
             let documents = root.appendingPathComponent("Documents", isDirectory: true)
-            lines.append("container: \(root.path)")
-            lines.append(contentsOf: describe(documents, label: "Documents", depth: 0))
-            let bundleDirs = findBundleDirs(under: documents, depth: 0)
-            if bundleDirs.isEmpty {
-                lines.append("gameassetbundles: NAO ENCONTRADO")
+            emit("Documents: \(namesPreview(of: documents))")
+            if stopped() { return lines.joined(separator: "\n") }
+
+            let searchRoots = [
+                documents,
+                root.appendingPathComponent("Library/Caches", isDirectory: true)
+            ]
+            var dirs: [URL] = []
+            for searchRoot in searchRoots {
+                dirs.append(contentsOf: findBundleDirs(under: searchRoot, depth: 0, state: WalkState()))
             }
-            for dir in bundleDirs {
-                lines.append("")
-                lines.append("-- \(relative(dir, root: root)) --")
-                lines.append(contentsOf: listBundles(in: dir))
+            if stopped() { return lines.joined(separator: "\n") }
+
+            if dirs.isEmpty {
+                emit("gameassetbundles: NAO ENCONTRADO")
+                continue
+            }
+            let budget = HashBudget(hashBudgetBytes)
+            for dir in dirs {
+                emit("")
+                emit("-- \(relative(dir, root: root)) [\(elapsed())] --")
+                for line in listBundles(in: dir, budget: budget) {
+                    if stopped() { return lines.joined(separator: "\n") }
+                    emit(line)
+                }
             }
         }
+
+        emit("")
+        emit("-- LOG --")
+        let trimmedLog = logTail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedLog.isEmpty {
+            emit("(sem entradas)")
+        } else {
+            for line in trimmedLog.split(separator: "\n", omittingEmptySubsequences: true).suffix(50) {
+                emit(String(line))
+            }
+        }
+        emit("fim [\(elapsed())]")
         return lines.joined(separator: "\n")
     }
 
-    private static func describe(_ dir: URL, label: String, depth: Int) -> [String] {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else {
-            return ["\(label): ilegivel"]
+    private static func namesPreview(of dir: URL) -> String {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
+            return "ilegivel"
         }
-        var out: [String] = []
-        for name in names.sorted() where !name.hasPrefix(".") {
-            let url = dir.appendingPathComponent(name)
-            var isDir: ObjCBool = false
-            fm.fileExists(atPath: url.path, isDirectory: &isDir)
-            if isDir.boolValue {
-                out.append("\(label)/\(name)/")
-                if depth < 2 { out.append(contentsOf: describe(url, label: "\(label)/\(name)", depth: depth + 1)) }
-            } else {
-                let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
-                out.append("\(label)/\(name)  \(size) B")
-            }
-        }
-        return out
+        let visible = names.filter { !$0.hasPrefix(".") }.sorted()
+        if visible.isEmpty { return "(vazio)" }
+        let shown = visible.prefix(12).joined(separator: ", ")
+        return visible.count > 12 ? "\(shown), ... (\(visible.count))" : shown
     }
 
-    private static func findBundleDirs(under dir: URL, depth: Int) -> [URL] {
-        guard depth <= 6 else { return [] }
+    private static func findBundleDirs(under dir: URL, depth: Int, state: WalkState) -> [URL] {
+        guard depth <= 6, state.visitedDirs < maxVisitedDirs else { return [] }
+        state.visitedDirs += 1
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
         var found: [URL] = []
@@ -272,17 +351,19 @@ enum PatchDiagnostics {
             if name == "gameassetbundles" {
                 found.append(url)
             } else {
-                found.append(contentsOf: findBundleDirs(under: url, depth: depth + 1))
+                found.append(contentsOf: findBundleDirs(under: url, depth: depth + 1, state: state))
             }
+            if state.visitedDirs >= maxVisitedDirs { break }
         }
         return found
     }
 
-    private static func listBundles(in dir: URL) -> [String] {
+    private static func listBundles(in dir: URL, budget: HashBudget) -> [String] {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return ["ilegivel"] }
         var out: [String] = []
         var subdirs: [String] = []
+        var listed = 0
         for name in names.sorted() where !name.hasPrefix(".") {
             let url = dir.appendingPathComponent(name)
             var isDir: ObjCBool = false
@@ -292,24 +373,32 @@ enum PatchDiagnostics {
                 continue
             }
             let interesting = bundlePrefixes.contains { name.hasPrefix($0) }
-            let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
-            if interesting {
+            guard interesting else { continue }
+            listed += 1
+            guard listed <= maxListedPerDir else { continue }
+            let attrs = try? fm.attributesOfItem(atPath: url.path)
+            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
+            let modified = (attrs?[.modificationDate] as? Date)?.formatted(date: .numeric, time: .shortened) ?? "?"
+            if size > 0, size <= maxHashedFileSize, budget.take(size) {
                 let digest = sha256Prefix(url)
                 let genuine = DevicePatchService.isContentAddressed(url) ? "nome=ok" : "nome=MISMATCH"
-                out.append("\(name)  \(size) B  sha256=\(digest)  \(genuine)")
+                out.append("\(name)  \(size) B  \(digest)  \(genuine)  mod=\(modified)")
             } else {
-                out.append("\(name)  \(size) B")
+                out.append("\(name)  \(size) B  (nao hasheado)  mod=\(modified)")
             }
         }
-        if out.count > 80 {
-            out = Array(out.prefix(80)) + ["... (\(out.count - 80) arquivos omitidos)"]
+        if listed > maxListedPerDir {
+            out.append("... (\(listed - maxListedPerDir) arquivos omitidos, total \(listed))")
         }
-        if !subdirs.isEmpty { out.append("subpastas: \(subdirs.joined(separator: ", "))") }
+        if !subdirs.isEmpty {
+            out.append("subpastas: \(subdirs.sorted().joined(separator: ", "))")
+        }
+        if out.isEmpty { out.append("(nenhum cache_res/shaders/avatar aqui)") }
         return out
     }
 
     private static func sha256Prefix(_ url: URL) -> String {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return "erro" }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "erro-leitura" }
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {

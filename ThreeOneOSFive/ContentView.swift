@@ -696,10 +696,12 @@ private struct GridOverlay: View {
 }
 
 private struct DiagnosticsView: View {
-    let exploitStatus: String
+    @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var report = "Gerando relatório..."
+    @State private var report = "Preparando diagnostico..."
     @State private var copied = false
+    @State private var running = false
+    @State private var token = PatchDiagnostics.CancelToken()
 
     var body: some View {
         NavigationStack {
@@ -711,7 +713,7 @@ private struct DiagnosticsView: View {
                     .padding(14)
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("Diagnóstico")
+            .navigationTitle("Diagnostico")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -722,9 +724,12 @@ private struct DiagnosticsView: View {
                     } label: {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     }
-                    .accessibilityLabel("Copiar relatório")
+                    .accessibilityLabel("Copiar relatorio")
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if running {
+                        Button("Parar") { token.cancel() }
+                    }
                     ShareLink(item: report) {
                         Image(systemName: "square.and.arrow.up")
                     }
@@ -732,12 +737,49 @@ private struct DiagnosticsView: View {
                 }
             }
         }
-        .task {
-            let status = exploitStatus
-            let text = await Task.detached(priority: .userInitiated) {
-                PatchDiagnostics.report(exploitStatus: status)
-            }.value
-            report = text
+        .onAppear { start() }
+    }
+
+    private func start() {
+        guard !running else { return }
+        let cancelToken = PatchDiagnostics.CancelToken()
+        token = cancelToken
+        running = true
+        report = "Aguardando exploit de kernel..."
+
+        // Container access comes from the same path the patcher uses. Wait for
+        // the one-shot exploit attempt to finish so the two never overlap.
+        Task { @MainActor in
+            var waited = 0.0
+            while appState.kernelExploitRunning && waited < 60 && !cancelToken.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                waited += 0.5
+                report = "Aguardando exploit de kernel... \(Int(waited))s"
+            }
+            guard !cancelToken.isCancelled else {
+                report = "(cancelado)"
+                running = false
+                return
+            }
+            let status = appState.exploitStatus.displayText
+            let logTail = AppLog.shared.entries.suffix(60).joined(separator: "\n")
+            report = "Exploit: \(status)\nGerando relatorio..."
+            DispatchQueue.global(qos: .userInitiated).async {
+                let text = PatchDiagnostics.report(
+                    exploitStatus: status,
+                    logTail: logTail,
+                    cancel: cancelToken,
+                    progress: { partial in
+                        DispatchQueue.main.async {
+                            if !cancelToken.isCancelled { report = partial }
+                        }
+                    }
+                )
+                DispatchQueue.main.async {
+                    report = text
+                    running = false
+                }
+            }
         }
     }
 }
