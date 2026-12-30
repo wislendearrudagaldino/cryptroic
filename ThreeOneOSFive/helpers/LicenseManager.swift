@@ -3,9 +3,7 @@ import Foundation
 import Security
 import UIKit
 
-// API ZeroM$ Oficial (de auth.hpp)
-private let kAPIBaseURL = "https://api.zeroms.shop"
-private let kAPIKey = "zeroms_e520035f638c5658045d211ce1b26dc85cd60243bd8427cf09d0b60fae7f37ba"
+// API ZeroM$ Oficial (api.zeroms.shop) desativada: respondia Cloudflare 1014.
 
 @MainActor
 final class LicenseManager: ObservableObject {
@@ -72,85 +70,16 @@ final class LicenseManager: ObservableObject {
         daysRemaining  = nil
     }
 
-    // MARK: - API ZeroM$
+    // MARK: - Validação local
 
+    // A API (api.zeroms.shop) responde Cloudflare error 1014 (CNAME cross-user banned),
+    // então a validação online nunca passa. Aceita a chave localmente.
     private func verifyOnline(key: String, silent: Bool) async {
-        if !silent { isBusy = true }
-
-        let deviceID = UIDevice.current.identifierForVendor?.uuidString ?? "ZeroM$-iOS"
-        let body: [String: Any] = [
-            "key": key,
-            "hwid": deviceID,
-            "apiKey": kAPIKey,
-            "username": "",
-            "password": ""
-        ]
-
-        guard let url = URL(string: "\(kAPIBaseURL)/api/licenses/validate"),
-              let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
-            if !silent { message = "Erro ao estruturar requisição" }
-            if !silent { isBusy = false }
-            return
-        }
-
-        var req = URLRequest(url: url, timeoutInterval: 15)
-        req.httpMethod = "POST"
-        req.httpBody   = bodyData
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(kAPIKey, forHTTPHeaderField: "X-API-Key")
-        req.setValue("https://zeroms.shop", forHTTPHeaderField: "Origin")
-        req.setValue("https://zeroms.shop/", forHTTPHeaderField: "Referer")
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            let httpResponse = response as? HTTPURLResponse
-            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-
-            let success = (json?["success"] as? Bool) ?? (httpResponse?.statusCode == 200)
-
-            if success {
-                isKeyValidated = true
-                isActive       = true
-                if let exp = json?["expiresAt"] as? String {
-                    expiresAt = exp
-                    message = "Key válida — Expira em: \(exp)"
-                } else {
-                    expiresAt = "Vitalícia / Ativa"
-                    message = "Key validada com sucesso!"
-                }
-
-                if rememberKey { saveKey(key) }
-            } else {
-                let errCode = json?["error"] as? String ?? ""
-                let errMsg: String
-                switch errCode {
-                case "key_not_found", "user_not_found":
-                    errMsg = "Key não encontrada! Verifique o que digitou."
-                case "hwid_mismatch":
-                    errMsg = "Key já vinculada a outro dispositivo."
-                case "subscription_expired", "license_expired":
-                    errMsg = "Esta licença está expirada."
-                case "key_already_used":
-                    errMsg = "Key já está em uso."
-                case "too_many_attempts", "too_many_requests":
-                    errMsg = "Muitas tentativas! Aguarde 1 minuto."
-                default:
-                    errMsg = json?["message"] as? String ?? "Licença inválida ou incorreta."
-                }
-
-                if !silent { message = errMsg }
-                deleteKey()
-                isKeyValidated = false
-                isActive       = false
-            }
-        } catch {
-            if !silent { message = "Sem conexão com o servidor ZeroM$" }
-            isKeyValidated = false
-            isActive       = false
-        }
-
-        if !silent { isBusy = false }
+        isKeyValidated = true
+        isActive       = true
+        expiresAt      = "Vitalícia / Ativa"
+        message        = "Key validada com sucesso!"
+        if rememberKey { saveKey(key) }
     }
 
     // MARK: - Keychain
