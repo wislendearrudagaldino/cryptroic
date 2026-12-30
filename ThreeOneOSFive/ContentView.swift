@@ -73,7 +73,7 @@ struct ContentView: View {
             CleanerView()
         }
         .sheet(isPresented: $showDiagnostics) {
-            DiagnosticsView(exploitStatus: appState.exploitStatus.displayText)
+            DiagnosticsView()
         }
         .sheet(item: $patchStore.passwordRequest, onDismiss: patchStore.cancelUnlock) { _ in
             PatchUnlockPrompt(store: patchStore)
