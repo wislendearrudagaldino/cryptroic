@@ -204,10 +204,10 @@ enum DevicePatchService {
 /// content bundle directories, the bundles the game loads right now and their
 /// digests, plus the in-app log tail. Kept short so it can be pasted whole.
 enum PatchDiagnostics {
-    private static let bundlePrefixes = ["cache_res.", "assetindexer.", "shaders.", "optionalab_avatar_"]
+    private static let otherPrefixes = ["shaders.", "optionalab_avatar_"]
     private static let maxHashedFileSize: Int64 = 12 * 1024 * 1024
     private static let hashBudgetBytes: Int64 = 40 * 1024 * 1024
-    private static let maxListedPerDir = 30
+    private static let maxCacheResListed = 12
     private static let maxVisitedDirs = 900
 
     final class CancelToken {
@@ -319,7 +319,7 @@ enum PatchDiagnostics {
         if trimmedLog.isEmpty {
             emit("(sem entradas)")
         } else {
-            for line in trimmedLog.split(separator: "\n", omittingEmptySubsequences: true).suffix(50) {
+            for line in trimmedLog.split(separator: "\n", omittingEmptySubsequences: true).suffix(25) {
                 emit(String(line))
             }
         }
@@ -363,7 +363,8 @@ enum PatchDiagnostics {
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return ["ilegivel"] }
         var out: [String] = []
         var subdirs: [String] = []
-        var listed = 0
+        var others: [String: Int] = [:]
+        var cacheResSeen = 0
         for name in names.sorted() where !name.hasPrefix(".") {
             let url = dir.appendingPathComponent(name)
             var isDir: ObjCBool = false
@@ -372,10 +373,18 @@ enum PatchDiagnostics {
                 subdirs.append(name)
                 continue
             }
-            let interesting = bundlePrefixes.contains { name.hasPrefix($0) }
-            guard interesting else { continue }
-            listed += 1
-            guard listed <= maxListedPerDir else { continue }
+            let isCacheRes = name.hasPrefix("cache_res.")
+            let isIndexer = name.hasPrefix("assetindexer.")
+            if !isCacheRes && !isIndexer {
+                if let match = otherPrefixes.first(where: { name.hasPrefix($0) }) {
+                    others[match, default: 0] += 1
+                }
+                continue
+            }
+            if isCacheRes {
+                cacheResSeen += 1
+                guard cacheResSeen <= maxCacheResListed else { continue }
+            }
             let attrs = try? fm.attributesOfItem(atPath: url.path)
             let size = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
             let modified = (attrs?[.modificationDate] as? Date)?.formatted(date: .numeric, time: .shortened) ?? "?"
@@ -384,16 +393,20 @@ enum PatchDiagnostics {
                 let genuine = DevicePatchService.isContentAddressed(url) ? "nome=ok" : "nome=MISMATCH"
                 out.append("\(name)  \(size) B  \(digest)  \(genuine)  mod=\(modified)")
             } else {
-                out.append("\(name)  \(size) B  (nao hasheado)  mod=\(modified)")
+                out.append("\(name)  \(size) B  (sem hash)  mod=\(modified)")
             }
         }
-        if listed > maxListedPerDir {
-            out.append("... (\(listed - maxListedPerDir) arquivos omitidos, total \(listed))")
+        if cacheResSeen > maxCacheResListed {
+            out.append("... +\(cacheResSeen - maxCacheResListed) cache_res")
+        }
+        if !others.isEmpty {
+            let summary = others.sorted { $0.key < $1.key }.map { "\($0.key)×\($0.value)" }.joined(separator: ", ")
+            out.append("outros: \(summary)")
         }
         if !subdirs.isEmpty {
             out.append("subpastas: \(subdirs.sorted().joined(separator: ", "))")
         }
-        if out.isEmpty { out.append("(nenhum cache_res/shaders/avatar aqui)") }
+        if out.isEmpty { out.append("(vazio)") }
         return out
     }
 

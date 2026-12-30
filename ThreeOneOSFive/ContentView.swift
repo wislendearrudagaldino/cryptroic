@@ -762,7 +762,7 @@ private struct DiagnosticsView: View {
                 return
             }
             let status = appState.exploitStatus.displayText
-            let logTail = AppLog.shared.entries.suffix(60).joined(separator: "\n")
+            let logTail = AppLog.shared.entries.suffix(25).joined(separator: "\n")
             report = "Exploit: \(status)\nGerando relatorio..."
             DispatchQueue.global(qos: .userInitiated).async {
                 let text = PatchDiagnostics.report(
