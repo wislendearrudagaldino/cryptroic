@@ -20,50 +20,85 @@ enum DevicePatchService {
         }
     }
 
-    /// Game updates rename content bundles (the hash suffix in `cache_res.<hash>~3D`
-    /// changes with every cache version). Writing the old name leaves a file the
-    /// game never loads. When the exact target is missing, retarget the rule to
-    /// the single same-stem bundle that currently exists in that directory.
+    /// Game content bundles are named after the SHA-1 of their content
+    /// (`cache_res.<base64 sha1>~3D`). A game update ships a new bundle under a
+    /// new name, so a patch that writes the old name lands on a file the game
+    /// never loads. Pick the bundle that is actually in the container: a file
+    /// whose name hash matches its own content is the genuine game bundle.
     private static func adaptStaleTargets(_ project: PatchProject, roots: [String: URL]) -> PatchProject {
         let fm = FileManager.default
         var adapted = project
         adapted.rules = project.rules.map { rule in
             guard let root = roots[rule.bundleID] else { return rule }
             let target = root.appendingPathComponent(rule.relativePath, isDirectory: false)
-            if fm.fileExists(atPath: target.path) { return rule }
-
             let originalName = target.lastPathComponent
+            let stem = originalName.split(separator: ".", maxSplits: 1).first.map(String.init) ?? originalName
+            guard !stem.isEmpty else { return rule }
+
             var directory = target.deletingLastPathComponent()
-            if !fm.fileExists(atPath: directory.path),
-               rule.relativePath.hasPrefix("Documents/contentcache/") {
+            if !fm.fileExists(atPath: directory.path) {
+                guard rule.relativePath.hasPrefix("Documents/contentcache/") else { return rule }
                 // Some game builds keep Compulsory directly under Documents.
                 let altRelative = "Documents/" + String(rule.relativePath.dropFirst("Documents/contentcache/".count))
                 let altDirectory = root.appendingPathComponent(altRelative, isDirectory: false)
                     .deletingLastPathComponent()
                 guard fm.fileExists(atPath: altDirectory.path) else { return rule }
                 directory = altDirectory
-            } else if !fm.fileExists(atPath: directory.path) {
-                return rule
             }
 
-            let stem = originalName.split(separator: ".", maxSplits: 1).first.map(String.init) ?? originalName
-            guard !stem.isEmpty,
-                  let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return rule }
-            let candidates = names.filter { $0.hasPrefix(stem + ".") && !$0.hasPrefix(".") && $0 != originalName }
-            guard candidates.count == 1 else { return rule }
+            guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return rule }
+            let siblings = names.filter { $0.hasPrefix(stem + ".") && !$0.hasPrefix(".") }
+            let genuine = siblings.filter { isContentAddressed(directory.appendingPathComponent($0)) }
+            let targetExists = fm.fileExists(atPath: directory.appendingPathComponent(originalName).path)
 
-            let newName = candidates[0]
+            let chosen: String?
+            if targetExists && genuine.contains(originalName) {
+                chosen = originalName
+            } else if genuine.count == 1 {
+                chosen = genuine[0]
+            } else if targetExists {
+                chosen = originalName
+            } else if siblings.count == 1 {
+                chosen = siblings[0]
+            } else {
+                chosen = nil
+            }
+            guard let newName = chosen else { return rule }
+
             let directoryPath = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
             let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
             guard directoryPath.hasPrefix(rootPrefix) else { return rule }
             let directoryRelative = String(directoryPath.dropFirst(rootPrefix.count))
+            let newRelativePath = directoryRelative + newName
+            if newRelativePath == rule.relativePath { return rule }
+
             var updated = rule
-            updated.relativePath = directoryRelative + newName
+            updated.relativePath = newRelativePath
             updated.replacementFilename = newName
-            log("patch: remap \(originalName) -> \(newName)")
+            log("patch: remap \(rule.relativePath) -> \(newRelativePath)")
             return updated
         }
         return adapted
+    }
+
+    /// True when the bundle filename's embedded SHA-1 equals the file content.
+    static func isContentAddressed(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        guard let dot = name.firstIndex(of: ".") else { return false }
+        let encoded = String(name[name.index(after: dot)...])
+            .replacingOccurrences(of: "~2B", with: "+")
+            .replacingOccurrences(of: "~2F", with: "/")
+            .replacingOccurrences(of: "~3D", with: "=")
+        guard let expected = Data(base64Encoded: encoded), expected.count == 20,
+              let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        var hasher = Insecure.SHA1()
+        while true {
+            let chunk = (try? handle.read(upToCount: 1 << 20)) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return Data(hasher.finalize()) == expected
     }
 
     private static func remapProject(_ project: PatchProject, to targetBundleID: String) -> PatchProject {
@@ -260,7 +295,8 @@ enum PatchDiagnostics {
             let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
             if interesting {
                 let digest = sha256Prefix(url)
-                out.append("\(name)  \(size) B  sha256=\(digest)")
+                let genuine = DevicePatchService.isContentAddressed(url) ? "nome=ok" : "nome=MISMATCH"
+                out.append("\(name)  \(size) B  sha256=\(digest)  \(genuine)")
             } else {
                 out.append("\(name)  \(size) B")
             }
