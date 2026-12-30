@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum DevicePatchService {
@@ -5,8 +6,9 @@ enum DevicePatchService {
         let activeProject = targetBundleID != nil ? remapProject(project, to: targetBundleID!) : project
         let bundleIDs = orderedBundleIdentifiers(in: activeProject)
         return try withResolvedContainers(bundleIDs: bundleIDs) { roots in
-            try PatchTransaction.apply(
-                project: activeProject,
+            let adaptedProject = adaptStaleTargets(activeProject, roots: roots)
+            return try PatchTransaction.apply(
+                project: adaptedProject,
                 backupRoot: try PatchProjectLibrary.backupRootURL(),
                 containerResolver: { bundleID in
                     guard let root = roots[bundleID] else {
@@ -16,6 +18,52 @@ enum DevicePatchService {
                 }
             )
         }
+    }
+
+    /// Game updates rename content bundles (the hash suffix in `cache_res.<hash>~3D`
+    /// changes with every cache version). Writing the old name leaves a file the
+    /// game never loads. When the exact target is missing, retarget the rule to
+    /// the single same-stem bundle that currently exists in that directory.
+    private static func adaptStaleTargets(_ project: PatchProject, roots: [String: URL]) -> PatchProject {
+        let fm = FileManager.default
+        var adapted = project
+        adapted.rules = project.rules.map { rule in
+            guard let root = roots[rule.bundleID] else { return rule }
+            let target = root.appendingPathComponent(rule.relativePath, isDirectory: false)
+            if fm.fileExists(atPath: target.path) { return rule }
+
+            let originalName = target.lastPathComponent
+            var directory = target.deletingLastPathComponent()
+            if !fm.fileExists(atPath: directory.path),
+               rule.relativePath.hasPrefix("Documents/contentcache/") {
+                // Some game builds keep Compulsory directly under Documents.
+                let altRelative = "Documents/" + String(rule.relativePath.dropFirst("Documents/contentcache/".count))
+                let altDirectory = root.appendingPathComponent(altRelative, isDirectory: false)
+                    .deletingLastPathComponent()
+                guard fm.fileExists(atPath: altDirectory.path) else { return rule }
+                directory = altDirectory
+            } else if !fm.fileExists(atPath: directory.path) {
+                return rule
+            }
+
+            let stem = originalName.split(separator: ".", maxSplits: 1).first.map(String.init) ?? originalName
+            guard !stem.isEmpty,
+                  let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return rule }
+            let candidates = names.filter { $0.hasPrefix(stem + ".") && !$0.hasPrefix(".") && $0 != originalName }
+            guard candidates.count == 1 else { return rule }
+
+            let newName = candidates[0]
+            let directoryPath = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
+            let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+            guard directoryPath.hasPrefix(rootPrefix) else { return rule }
+            let directoryRelative = String(directoryPath.dropFirst(rootPrefix.count))
+            var updated = rule
+            updated.relativePath = directoryRelative + newName
+            updated.replacementFilename = newName
+            log("patch: remap \(originalName) -> \(newName)")
+            return updated
+        }
+        return adapted
     }
 
     private static func remapProject(_ project: PatchProject, to targetBundleID: String) -> PatchProject {
@@ -114,5 +162,130 @@ enum DevicePatchService {
         }
 
         return try operation(roots)
+    }
+}
+
+/// Text report of what the app can actually see inside the game containers:
+/// directory layout, the content bundles the game is loading right now, and
+/// their digests. Used to tell a stale bundle name from a game re-download.
+enum PatchDiagnostics {
+    private static let bundlePrefixes = ["cache_res.", "shaders.", "optionalab_avatar_"]
+
+    static func report(exploitStatus: String) -> String {
+        var lines: [String] = []
+        lines.append("ZeroM$ DIAGNOSTICO")
+        lines.append("iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)) — \(AppInfo.machineName)")
+        lines.append("Exploit: \(exploitStatus)")
+        lines.append("Sandbox escape: \(KernelExploit.hasSandboxAccess() ? "ATIVO" : "INATIVO")")
+
+        for bundleID in ["com.dts.freefiremax", "com.dts.freefireth"] {
+            lines.append("")
+            lines.append("== \(bundleID) ==")
+            guard let rawPath = ContainerStore.resolveAppContainerPath(bundleID: bundleID),
+                  ContainerStore.isApplicationContainerPath(rawPath) else {
+                lines.append("container: NAO RESOLVIDO")
+                continue
+            }
+            let root = URL(fileURLWithPath: rawPath, isDirectory: true)
+            let documents = root.appendingPathComponent("Documents", isDirectory: true)
+            lines.append("container: \(root.path)")
+            lines.append(contentsOf: describe(documents, label: "Documents", depth: 0))
+            let bundleDirs = findBundleDirs(under: documents, depth: 0)
+            if bundleDirs.isEmpty {
+                lines.append("gameassetbundles: NAO ENCONTRADO")
+            }
+            for dir in bundleDirs {
+                lines.append("")
+                lines.append("-- \(relative(dir, root: root)) --")
+                lines.append(contentsOf: listBundles(in: dir))
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func describe(_ dir: URL, label: String, depth: Int) -> [String] {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else {
+            return ["\(label): ilegivel"]
+        }
+        var out: [String] = []
+        for name in names.sorted() where !name.hasPrefix(".") {
+            let url = dir.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDir)
+            if isDir.boolValue {
+                out.append("\(label)/\(name)/")
+                if depth < 2 { out.append(contentsOf: describe(url, label: "\(label)/\(name)", depth: depth + 1)) }
+            } else {
+                let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
+                out.append("\(label)/\(name)  \(size) B")
+            }
+        }
+        return out
+    }
+
+    private static func findBundleDirs(under dir: URL, depth: Int) -> [URL] {
+        guard depth <= 6 else { return [] }
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
+        var found: [URL] = []
+        for name in names.sorted() where !name.hasPrefix(".") {
+            let url = dir.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDir)
+            guard isDir.boolValue else { continue }
+            if name == "gameassetbundles" {
+                found.append(url)
+            } else {
+                found.append(contentsOf: findBundleDirs(under: url, depth: depth + 1))
+            }
+        }
+        return found
+    }
+
+    private static func listBundles(in dir: URL) -> [String] {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return ["ilegivel"] }
+        var out: [String] = []
+        var subdirs: [String] = []
+        for name in names.sorted() where !name.hasPrefix(".") {
+            let url = dir.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDir)
+            if isDir.boolValue {
+                subdirs.append(name)
+                continue
+            }
+            let interesting = bundlePrefixes.contains { name.hasPrefix($0) }
+            let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
+            if interesting {
+                let digest = sha256Prefix(url)
+                out.append("\(name)  \(size) B  sha256=\(digest)")
+            } else {
+                out.append("\(name)  \(size) B")
+            }
+        }
+        if out.count > 80 {
+            out = Array(out.prefix(80)) + ["... (\(out.count - 80) arquivos omitidos)"]
+        }
+        if !subdirs.isEmpty { out.append("subpastas: \(subdirs.joined(separator: ", "))") }
+        return out
+    }
+
+    private static func sha256Prefix(_ url: URL) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "erro" }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = (try? handle.read(upToCount: 1 << 20)) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func relative(_ url: URL, root: URL) -> String {
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        return url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : url.path
     }
 }

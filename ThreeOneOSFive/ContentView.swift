@@ -8,6 +8,7 @@ struct ContentView: View {
     @EnvironmentObject private var licenseManager: LicenseManager
     @State private var showSettings = false
     @State private var showCleaner = false
+    @State private var showDiagnostics = false
     @StateObject private var patchStore = PatchProjectStore()
     @State private var patchOperationBusy = false
     @State private var patchMessage = "PRONTO — SELECIONE UM PATCH"
@@ -54,6 +55,7 @@ struct ContentView: View {
                     devicePanel
                     patchOptions
                     cleanerSection
+                    diagnosticsSection
                     footerStatus
                     developerCredits
                 }
@@ -69,6 +71,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showCleaner) {
             CleanerView()
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            DiagnosticsView(exploitStatus: appState.exploitStatus.displayText)
         }
         .sheet(item: $patchStore.passwordRequest, onDismiss: patchStore.cancelUnlock) { _ in
             PatchUnlockPrompt(store: patchStore)
@@ -254,6 +259,21 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open cache and temporary files cleaner")
+    }
+
+    private var diagnosticsSection: some View {
+        Button {
+            showDiagnostics = true
+        } label: {
+            Label("Diagnóstico", systemImage: "stethoscope")
+                .font(.system(size: 13, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Color.black.opacity(0.40), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.accent.opacity(0.52), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open diagnostics report")
     }
 
     private func launchButton(title: String, subtitle: String, color: Color, scheme: String) -> some View {
@@ -671,6 +691,53 @@ private struct GridOverlay: View {
                 path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: size.width, y: y))
             }
             context.stroke(path, with: .color(AppTheme.accent.opacity(0.055)), lineWidth: 1)
+        }
+    }
+}
+
+private struct DiagnosticsView: View {
+    let exploitStatus: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var report = "Gerando relatório..."
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(report)
+                    .font(.system(.caption2, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("Diagnóstico")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        UIPasteboard.general.string = report
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .accessibilityLabel("Copiar relatório")
+                }
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    ShareLink(item: report) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    Button("OK") { dismiss() }.fontWeight(.semibold)
+                }
+            }
+        }
+        .task {
+            let status = exploitStatus
+            let text = await Task.detached(priority: .userInitiated) {
+                PatchDiagnostics.report(exploitStatus: status)
+            }.value
+            report = text
         }
     }
 }
