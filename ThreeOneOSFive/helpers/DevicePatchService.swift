@@ -315,6 +315,27 @@ enum PatchDiagnostics {
         }
 
         emit("")
+        emit("-- BACKUPS --")
+        if let backupRoot = try? PatchProjectLibrary.backupRootURL() {
+            let files = backupFiles(under: backupRoot, depth: 0)
+            if files.isEmpty {
+                emit("(vazio)")
+            } else {
+                for url in files.prefix(12) {
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+                    let size = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
+                    let digest = (size > 0 && size <= maxHashedFileSize) ? "sha256=\(sha256Prefix(url)) sha1=\(sha1Prefix(url))" : "(sem hash)"
+                    emit("\(url.lastPathComponent)  \(size) B  \(digest)")
+                }
+                if files.count > 12 {
+                    emit("... +\(files.count - 12) backups")
+                }
+            }
+        } else {
+            emit("(sem acesso)")
+        }
+
+        emit("")
         emit("-- LOG --")
         let trimmedLog = logTail.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedLog.isEmpty {
@@ -409,6 +430,36 @@ enum PatchDiagnostics {
         }
         if out.isEmpty { out.append("(vazio)") }
         return out
+    }
+
+    private static func backupFiles(under dir: URL, depth: Int) -> [URL] {
+        guard depth <= 3 else { return [] }
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
+        var files: [URL] = []
+        for name in names.sorted() where !name.hasPrefix(".") {
+            let url = dir.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDir)
+            if isDir.boolValue {
+                files.append(contentsOf: backupFiles(under: url, depth: depth + 1))
+            } else {
+                files.append(url)
+            }
+        }
+        return files
+    }
+
+    private static func sha1Prefix(_ url: URL) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "erro-leitura" }
+        defer { try? handle.close() }
+        var hasher = Insecure.SHA1()
+        while true {
+            let chunk = (try? handle.read(upToCount: 1 << 20)) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func sha256Prefix(_ url: URL) -> String {

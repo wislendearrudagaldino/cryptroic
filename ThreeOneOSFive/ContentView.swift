@@ -56,6 +56,7 @@ struct ContentView: View {
                     patchOptions
                     cleanerSection
                     diagnosticsSection
+                    probeSection
                     footerStatus
                     developerCredits
                 }
@@ -274,6 +275,34 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open diagnostics report")
+    }
+
+    private var probeSection: some View {
+        Button {
+            runProbe()
+        } label: {
+            Label("Teste: quebrar cache_res (FF MAX)", systemImage: "hammer.fill")
+                .font(.system(size: 13, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Color.black.opacity(0.40), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.accent.opacity(0.52), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Toggle cache_res probe")
+    }
+
+    private func runProbe() {
+        guard !patchOperationBusy else { return }
+        patchOperationBusy = true
+        patchMessage = "TESTE DO BUNDLE…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let line = BundleProbeService.toggle()
+            DispatchQueue.main.async {
+                self.patchMessage = line
+                self.patchOperationBusy = false
+            }
+        }
     }
 
     private func launchButton(title: String, subtitle: String, color: Color, scheme: String) -> some View {
