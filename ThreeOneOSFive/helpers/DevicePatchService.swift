@@ -331,6 +331,14 @@ enum PatchDiagnostics {
                     emit("\(relative(url, root: root))  \(fileSummary(url))")
                 }
             }
+            emit("-- arquivos com 'bone_Head' em contentcache --")
+            let skeletonHits = scanForSkeleton(in: contentcache, root: root, cancel: cancel)
+            if skeletonHits.isEmpty {
+                emit("(nenhum)")
+            } else {
+                for line in skeletonHits.prefix(20) { emit(line) }
+                if skeletonHits.count > 20 { emit("... +\(skeletonHits.count - 20) arquivos") }
+            }
         }
 
         emit("")
@@ -449,6 +457,59 @@ enum PatchDiagnostics {
         }
         if out.isEmpty { out.append("(vazio)") }
         return out
+    }
+
+    private static let skeletonNeedle = Data("bone_Head".utf8)
+    private static let maxScanFileSize: Int64 = 256 * 1024 * 1024
+    private static let scanByteBudget: Int64 = 1200 * 1024 * 1024
+
+    /// Lists the files under the content cache that carry the character
+    /// skeleton name, i.e. the bundles that define the hit capsules the game
+    /// actually uses. The patch targets cache_res at the bundle root; if the
+    /// game loads the skeleton from another file, this is where it shows.
+    private static func scanForSkeleton(in root: URL, root containerRoot: URL, cancel: CancelToken) -> [String] {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else { return [] }
+        var budget = scanByteBudget
+        var out: [String] = []
+        for case let url as URL in enumerator {
+            if cancel.isCancelled { break }
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values?.isRegularFile == true,
+                  let size = values?.fileSize, size > 0,
+                  Int64(size) <= maxScanFileSize, Int64(size) <= budget else { continue }
+            budget -= Int64(size)
+            guard let hits = countOccurrences(of: skeletonNeedle, in: url), hits > 0 else { continue }
+            out.append("\(relative(url, root: containerRoot))  \(size) B  hits=\(hits)  sha256=\(sha256Prefix(url))")
+        }
+        return out
+    }
+
+    private static func countOccurrences(of needle: Data, in url: URL) -> Int? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let chunkSize = 4 << 20
+        let overlap = needle.count - 1
+        var tail = Data()
+        var count = 0
+        while true {
+            let chunk = (try? handle.read(upToCount: chunkSize)) ?? Data()
+            if chunk.isEmpty { break }
+            var window = Data(tail)
+            window.append(chunk)
+            var cursor = window.startIndex
+            while cursor < window.endIndex,
+                  let range = window.range(of: needle, options: [], in: cursor..<window.endIndex) {
+                count += 1
+                cursor = range.lowerBound + 1
+            }
+            tail = window.suffix(overlap)
+        }
+        return count
     }
 
     private static func shallowFiles(in dir: URL, limit: Int = 20) -> [String] {
