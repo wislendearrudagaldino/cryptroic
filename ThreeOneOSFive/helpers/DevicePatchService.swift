@@ -305,11 +305,30 @@ enum PatchDiagnostics {
             }
             let budget = HashBudget(hashBudgetBytes)
             for dir in dirs {
+                let contents = listBundles(in: dir, budget: budget)
+                let emptyOnly = contents.count == 1 && (contents[0].hasPrefix("(vazio)") || contents[0].hasPrefix("outros:"))
+                if emptyOnly { continue }
                 emit("")
                 emit("-- \(relative(dir, root: root)) [\(elapsed())] --")
-                for line in listBundles(in: dir, budget: budget) {
+                for line in contents {
                     if stopped() { return lines.joined(separator: "\n") }
                     emit(line)
+                }
+            }
+
+            let contentcache = documents.appendingPathComponent("contentcache", isDirectory: true)
+            let compulsoryIOS = contentcache.appendingPathComponent("Compulsory/ios", isDirectory: true)
+            emit("")
+            emit("-- arquivos soltos: contentcache/ e Compulsory/ios/ --")
+            for line in shallowFiles(in: contentcache) { emit(line) }
+            for line in shallowFiles(in: compulsoryIOS) { emit(line) }
+            emit("-- assetindexer em contentcache --")
+            let indexers = findNamedFiles(under: contentcache, prefix: "assetindexer", depth: 0)
+            if indexers.isEmpty {
+                emit("(nenhum)")
+            } else {
+                for url in indexers.prefix(8) {
+                    emit("\(relative(url, root: root))  \(fileSummary(url))")
                 }
             }
         }
@@ -430,6 +449,43 @@ enum PatchDiagnostics {
         }
         if out.isEmpty { out.append("(vazio)") }
         return out
+    }
+
+    private static func shallowFiles(in dir: URL, limit: Int = 20) -> [String] {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return ["ilegivel"] }
+        let files = names.filter { !$0.hasPrefix(".") && !fm.fileExists(atPath: dir.appendingPathComponent($0).path, isDirectory: nil) }
+        if files.isEmpty { return ["(sem arquivos)"] }
+        var out = files.sorted().prefix(limit).map { name in
+            "\(name)  \(fileSummary(dir.appendingPathComponent(name)))"
+        }
+        if files.count > limit { out.append("... +\(files.count - limit) arquivos") }
+        return out
+    }
+
+    private static func fileSummary(_ url: URL) -> String {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
+        return "\(size) B  sha256=\(size > 0 && size <= maxHashedFileSize ? sha256Prefix(url) : "?")"
+    }
+
+    private static func findNamedFiles(under dir: URL, prefix: String, depth: Int) -> [URL] {
+        guard depth <= 6 else { return [] }
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
+        var found: [URL] = []
+        for name in names.sorted() where !name.hasPrefix(".") {
+            let url = dir.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDir)
+            if isDir.boolValue {
+                if name == "gameassetbundles" { continue }
+                found.append(contentsOf: findNamedFiles(under: url, prefix: prefix, depth: depth + 1))
+            } else if name.hasPrefix(prefix) {
+                found.append(url)
+            }
+        }
+        return found
     }
 
     private static func backupFiles(under dir: URL, depth: Int) -> [URL] {
