@@ -29,11 +29,31 @@ struct ContentView: View {
     @State private var maxAimBodyPackageEnabled = false
     @State private var maxAimChestPackageEnabled = false
     @State private var maxMagicEnabled = false
+    // Extras (mesmos mods, um pacote por jogo para nao dividir backup/receipt)
+    @State private var extraNormalOn: Set<String> = []
+    @State private var extraMaxOn: Set<String> = []
     // Magic risk confirmation
     @State private var showMagicWarning = false
     @State private var pendingMagicPackage = ""
     @State private var pendingMagicName = ""
     @State private var pendingMagicIsMax = false
+
+    private struct ExtraPatchDef {
+        let key: String
+        let name: String
+        let normalPackage: String
+        let maxPackage: String
+    }
+
+    private static let extraPatches: [ExtraPatchDef] = [
+        ExtraPatchDef(key: "avatar_original", name: "Avatar Original", normalPackage: "AVATARORIGINAL.3105", maxPackage: "AVATARORIGINAL MAX.3105"),
+        ExtraPatchDef(key: "holograma_cian", name: "Holograma Cían", normalPackage: "Holograma Ci\u{301}an.3105", maxPackage: "Holograma Cian MAX.3105"),
+        ExtraPatchDef(key: "holograma_rgb", name: "Holograma RGB", normalPackage: "Holograma RGB.3105", maxPackage: "Holograma RGB MAX.3105"),
+        ExtraPatchDef(key: "holograma_verde", name: "Holograma Verde Grande", normalPackage: "Holograma Verde Grande.3105", maxPackage: "Holograma Verde Grande MAX.3105"),
+        ExtraPatchDef(key: "reset_guest", name: "Reset Guest", normalPackage: "Reset Guest.3105", maxPackage: "Reset Guest MAX.3105"),
+        ExtraPatchDef(key: "textura_sakura", name: "Textura Sakura Alok", normalPackage: "Textura Sakura Alok Renacido.3105", maxPackage: "Textura Sakura MAX.3105"),
+        ExtraPatchDef(key: "textura_12", name: "Textura 12", normalPackage: "Textura12.3105", maxPackage: "Textura12 MAX.3105"),
+    ]
 
     private enum GameMode: String, CaseIterable {
         case normal = "FF NORMAL"
@@ -203,6 +223,8 @@ struct ContentView: View {
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
 
+            extrasSection
+
             HStack(spacing: 8) {
                 Circle().fill(patchMessage.localizedCaseInsensitiveContains("successful") ? .green : AppTheme.accent).frame(width: 7, height: 7)
                 Text(patchOperationBusy ? "PROCESSANDO PATCH…" : patchMessage)
@@ -221,6 +243,48 @@ struct ContentView: View {
         PatchToggleRow(name: name, target: target, color: color, isEnabled: state, isBusy: patchOperationBusy) {
             handlePatchToggle(name: name, package: package, state: state)
         }
+    }
+
+    private var extrasSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                panelTitle("EXTRAS", icon: "sparkles")
+                Spacer()
+                Text(selectedGame == .max ? "FREE FIRE • MAX" : "FREE FIRE • NORMAL")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.top, 6)
+            ForEach(Self.extraPatches, id: \.key) { extra in
+                extraRow(extra, isMax: selectedGame == .max)
+            }
+        }
+    }
+
+    private func extraRow(_ extra: ExtraPatchDef, isMax: Bool) -> some View {
+        let binding = extraBinding(key: extra.key, isMax: isMax)
+        return PatchToggleRow(
+            name: extra.name,
+            target: isMax ? "FREE FIRE • MAX" : "FREE FIRE • NORMAL",
+            color: AppTheme.accent,
+            isEnabled: binding,
+            isBusy: patchOperationBusy
+        ) {
+            togglePatch(packageFilename: isMax ? extra.maxPackage : extra.normalPackage, state: binding, name: extra.name)
+        }
+    }
+
+    private func extraBinding(key: String, isMax: Bool) -> Binding<Bool> {
+        Binding(
+            get: { (isMax ? extraMaxOn : extraNormalOn).contains(key) },
+            set: { on in
+                if isMax {
+                    if on { extraMaxOn.insert(key) } else { extraMaxOn.remove(key) }
+                } else {
+                    if on { extraNormalOn.insert(key) } else { extraNormalOn.remove(key) }
+                }
+            }
+        )
     }
 
     private func handlePatchToggle(name: String, package: String, state: Binding<Bool>) {
@@ -434,11 +498,29 @@ struct ContentView: View {
         maxAimBodyPackageEnabled  = isPatchActive("OGIOS File (12).3105")
         maxAimChestPackageEnabled = isPatchActive("OGIOS File (2).3105")
         maxMagicEnabled           = isPatchActive("OGIOS File (14).3105")
+        // Extras
+        extraNormalOn = Set(Self.extraPatches.filter { isPatchActive($0.normalPackage) }.map(\.key))
+        extraMaxOn    = Set(Self.extraPatches.filter { isPatchActive($0.maxPackage) }.map(\.key))
     }
 
     private func isPatchActive(_ packageFilename: String) -> Bool {
-        patchStore.items.first(where: { $0.packageURL.lastPathComponent.caseInsensitiveCompare(packageFilename) == .orderedSame })
+        patchItem(named: packageFilename)
             .flatMap { DevicePatchService.latestReceipt(projectID: $0.id) } != nil
+    }
+
+    /// File names may arrive in NFD from Xcode bundling (e.g. "Cían"), so match
+    /// diacritic- and case-insensitively as a fallback to the exact compare.
+    private func patchItem(named packageFilename: String) -> PatchLibraryItem? {
+        let wanted = normalizedPackageName(packageFilename)
+        return patchStore.items.first { item in
+            let actual = item.packageURL.lastPathComponent
+            return actual.caseInsensitiveCompare(packageFilename) == .orderedSame
+                || normalizedPackageName(actual) == wanted
+        }
+    }
+
+    private func normalizedPackageName(_ name: String) -> String {
+        name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
     }
 
     private enum PatchActionResult {
@@ -465,13 +547,18 @@ struct ContentView: View {
         case "OGIOS File (12).3105": maxAimBodyPackageEnabled = enabled
         case "OGIOS File (2).3105":  maxAimChestPackageEnabled = enabled
         case "OGIOS File (14).3105": maxMagicEnabled = enabled
-        default: break
+        default:
+            if let extra = Self.extraPatches.first(where: { $0.maxPackage == packageFilename }) {
+                if enabled { extraMaxOn.insert(extra.key) } else { extraMaxOn.remove(extra.key) }
+            } else if let extra = Self.extraPatches.first(where: { $0.normalPackage == packageFilename }) {
+                if enabled { extraNormalOn.insert(extra.key) } else { extraNormalOn.remove(extra.key) }
+            }
         }
     }
 
     private func togglePatch(packageFilename: String, state: Binding<Bool>, name: String = "") {
         guard !patchOperationBusy else { return }
-        guard let item = patchStore.items.first(where: { $0.packageURL.lastPathComponent.caseInsensitiveCompare(packageFilename) == .orderedSame }) else {
+        guard let item = patchItem(named: packageFilename) else {
             patchMessage = "ERROR — PACKAGE NOT FOUND"
             log("patch: package not found: \(packageFilename)")
             state.wrappedValue = false
@@ -484,6 +571,7 @@ struct ContentView: View {
         let project = item.project
         let projectID = item.id
         let patchDisplayName = name
+        let isMaxTarget = selectedGame == .max || packageFilename.hasPrefix("OGIOS") || packageFilename.contains(" MAX.")
 
         DispatchQueue.global(qos: .userInitiated).async {
             let result: PatchActionResult
@@ -515,8 +603,7 @@ struct ContentView: View {
                         }
                         return
                     }
-                    let isMax = self.selectedGame == .max || packageFilename.hasPrefix("OGIOS")
-                    let targetBundle = isMax ? "com.dts.freefiremax" : "com.dts.freefireth"
+                    let targetBundle = isMaxTarget ? "com.dts.freefiremax" : "com.dts.freefireth"
                     _ = try DevicePatchService.apply(project: projectToApply, targetBundleID: targetBundle)
                     result = .applied
                 }
