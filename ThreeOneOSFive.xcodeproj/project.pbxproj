@@ -73,6 +73,14 @@
 		3105L200 /* AppSplashLoadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105L100; };
 		3105A211 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3105A031; };
 		3105P201 /* Cryptroic File (6).3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105P101; };
+	3105W201 /* AVATARORIGINAL.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W101; };
+	3105W202 /* 144 FPS.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W102; };
+	3105W203 /* Holograma Cían.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W103; };
+	3105W204 /* Holograma RGB.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W104; };
+	3105W205 /* Holograma Verde Grande.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W105; };
+	3105W206 /* Reset Guest.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W106; };
+	3105W207 /* Textura Sakura Alok Renacido.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W107; };
+	3105W208 /* Textura12.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105W108; };
 	3105P202 /* Cryptroic File (7).3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105P102; };
 		3105P209 /* Cryptroic File (9).3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105P109; };
 		3105P208 /* Cryptroic File (10).3105 */ = {isa = PBXBuildFile; fileRef = 3105P108; };
@@ -183,6 +191,14 @@
 3105A123 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		3105B123 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		3105P101 /* Cryptroic File (6).3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Cryptroic File (6).3105"; sourceTree = "<group>"; };
+	3105W101 /* AVATARORIGINAL.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/AVATARORIGINAL.3105"; sourceTree = "<group>"; };
+	3105W102 /* 144 FPS.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/144 FPS.3105"; sourceTree = "<group>"; };
+	3105W103 /* Holograma Cían.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Holograma Cían.3105"; sourceTree = "<group>"; };
+	3105W104 /* Holograma RGB.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Holograma RGB.3105"; sourceTree = "<group>"; };
+	3105W105 /* Holograma Verde Grande.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Holograma Verde Grande.3105"; sourceTree = "<group>"; };
+	3105W106 /* Reset Guest.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Reset Guest.3105"; sourceTree = "<group>"; };
+	3105W107 /* Textura Sakura Alok Renacido.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Textura Sakura Alok Renacido.3105"; sourceTree = "<group>"; };
+	3105W108 /* Textura12.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Textura12.3105"; sourceTree = "<group>"; };
 		3105P102 /* Cryptroic File (7).3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Cryptroic File (7).3105"; sourceTree = "<group>"; };
 		3105P109 /* Cryptroic File (9).3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Cryptroic File (9).3105"; sourceTree = "<group>"; };
 		3105P108 /* Cryptroic File (10).3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Cryptroic File (10).3105"; sourceTree = "<group>"; };
@@ -411,6 +427,14 @@
 				3105A211,
 				3105A228,
 				3105P201,
+				3105W201,
+				3105W202,
+				3105W203,
+				3105W204,
+				3105W205,
+				3105W206,
+				3105W207,
+				3105W208,
 				3105P202,
 					3105P209,
 					3105P208,
