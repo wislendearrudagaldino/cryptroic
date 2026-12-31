@@ -88,6 +88,8 @@
 	3105X205 /* Reset Guest MAX.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105X105; };
 	3105X206 /* Textura Sakura MAX.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105X106; };
 	3105X207 /* Textura12 MAX.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105X107; };
+	3105Y201 /* AIMDRAG V2.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105Y101; };
+	3105Y202 /* AIMDRAG V2 MAX.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105Y102; };
 	3105P202 /* Cryptroic File (7).3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105P102; };
 		3105P209 /* Cryptroic File (9).3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105P109; };
 		3105P208 /* Cryptroic File (10).3105 */ = {isa = PBXBuildFile; fileRef = 3105P108; };
@@ -213,6 +215,8 @@
 	3105X105 /* Reset Guest MAX.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Reset Guest MAX.3105"; sourceTree = "<group>"; };
 	3105X106 /* Textura Sakura MAX.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Textura Sakura MAX.3105"; sourceTree = "<group>"; };
 	3105X107 /* Textura12 MAX.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Textura12 MAX.3105"; sourceTree = "<group>"; };
+	3105Y101 /* AIMDRAG V2.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/AIMDRAG V2.3105"; sourceTree = "<group>"; };
+	3105Y102 /* AIMDRAG V2 MAX.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/AIMDRAG V2 MAX.3105"; sourceTree = "<group>"; };
 		3105P102 /* Cryptroic File (7).3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Cryptroic File (7).3105"; sourceTree = "<group>"; };
 		3105P109 /* Cryptroic File (9).3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Cryptroic File (9).3105"; sourceTree = "<group>"; };
 		3105P108 /* Cryptroic File (10).3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ThreeOneOSFive/Patches/Cryptroic File (10).3105"; sourceTree = "<group>"; };
@@ -456,6 +460,8 @@
 				3105X205,
 				3105X206,
 				3105X207,
+				3105Y201,
+				3105Y202,
 				3105P202,
 					3105P209,
 					3105P208,

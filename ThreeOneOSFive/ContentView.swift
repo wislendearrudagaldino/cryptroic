@@ -53,6 +53,7 @@ struct ContentView: View {
         ExtraPatchDef(key: "reset_guest", name: "Reset Guest", normalPackage: "Reset Guest.3105", maxPackage: "Reset Guest MAX.3105"),
         ExtraPatchDef(key: "textura_sakura", name: "Textura Sakura Alok", normalPackage: "Textura Sakura Alok Renacido.3105", maxPackage: "Textura Sakura MAX.3105"),
         ExtraPatchDef(key: "textura_12", name: "Textura 12", normalPackage: "Textura12.3105", maxPackage: "Textura12 MAX.3105"),
+        ExtraPatchDef(key: "aimdrag", name: "AIMDRAG V2", normalPackage: "AIMDRAG V2.3105", maxPackage: "AIMDRAG V2 MAX.3105"),
     ]
 
     private enum GameMode: String, CaseIterable {
